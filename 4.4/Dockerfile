@@ -5,7 +5,7 @@ LABEL org.opencontainers.image.title="SPIP"
 LABEL org.opencontainers.image.description="SPIP 4.4 CMS on PHP 8.4 / Apache"
 LABEL org.opencontainers.image.source="https://github.com/ipeos-and-co/docker-spip"
 LABEL org.opencontainers.image.licenses="GPL-3.0-only"
-LABEL org.opencontainers.image.version="4.4.32"
+LABEL org.opencontainers.image.version="4.4.33"
 
 # ghostscript : vignettes des PDF/EPS via imagick, restreint par la politique
 # ImageMagick posee plus bas. netcat n'est pas installe, l'attente de la base
@@ -178,7 +178,7 @@ RUN set -eux; \
 	apache2ctl -t
 
 ENV SPIP_VERSION=4.4
-ENV SPIP_PACKAGE=4.4.32
+ENV SPIP_PACKAGE=4.4.33
 
 # Install SPIP-Cli
 RUN set -eux; \
@@ -207,7 +207,7 @@ RUN set -eux; \
 	rm /opt/composer.phar; \
 	\
 	curl -o spip.zip -fSL "https://files.spip.net/spip/archives/spip-v${SPIP_PACKAGE}.zip"; \
-	echo "5069232399bd5429fc95c43767f0ff18ea8790efb63ab37a9d1357f558aab919 *spip.zip" | sha256sum -c -; \
+	echo "30785505780bd77e945697b71d257ed25de43f1af1256cf2ab7246c14fee17fb *spip.zip" | sha256sum -c -; \
 	unzip -q spip.zip -d /usr/src/spip; \
 	rm spip.zip; \
 	chown -R www-data:www-data /usr/src/spip; \
