@@ -9,13 +9,13 @@ fail() {
   exit 1
 }
 
-plan=false
+apply=false
 case "${1:-}" in
   '') ;;
-  --plan) plan=true; exec 3>&1; exec 1>&2 ;;
-  *) fail 'Usage: detect_version.sh [--plan]' ;;
+  --apply) apply=true ;;
+  *) fail 'Usage: detect_version.sh [--apply]' ;;
 esac
-(( $# <= 1 )) || fail 'Usage: detect_version.sh [--plan]'
+(( $# <= 1 )) || fail 'Usage: detect_version.sh [--apply]'
 
 for tool in curl jq docker awk; do
   command -v "$tool" >/dev/null || fail "$tool is required."
@@ -27,7 +27,7 @@ releases=$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
   || fail 'Unable to retrieve SPIP releases.'
 
 update=0
-rows=()
+declare -A packages=()
 for branch in "${spipVersions[@]}"; do
   current="${spipPackages[$branch]}"
   ref="php:${phpVersions[$branch]}-apache-${osVersions[$branch]}"
@@ -60,14 +60,26 @@ for branch in "${spipVersions[@]}"; do
   if [[ "$current" != "$latest" || "$current_digest" != "$latest_digest" ]]; then
     update=10
     printf 'Dependency update available for SPIP branch %s\n' "$branch"
-    rows+=("$branch $latest $latest_digest")
+    if [[ "$current" != "$latest" ]]; then
+      packages[$branch]="$latest"
+    fi
   fi
 done
 
 if (( update == 0 )); then
   echo 'No update available.'
 fi
-if $plan && (( update == 10 )); then
-  printf '%s\n' "${rows[@]}" >&3
+if $apply && (( update == 10 )); then
+  # Restore the configured SPIP versions if generation fails.
+  backup=$(mktemp)
+  cp versions.conf "$backup"
+  trap 'rm -f "$backup"' EXIT
+  trap 'cp "$backup" versions.conf' ERR
+  for branch in "${!packages[@]}"; do
+    sed -i -E "/^declare -A spipPackages=/,/^\\)/ s!^([[:space:]]*\\[${branch//./\\.}\\]=').*(')\$!\\1${packages[$branch]}\\2!" versions.conf
+  done
+  bash ./update.sh
+  trap - ERR
+  exit 0
 fi
 exit "$update"

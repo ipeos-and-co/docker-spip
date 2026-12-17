@@ -9,50 +9,23 @@ fail() {
   exit 1
 }
 
-declare -A targetPackages=() targetDigests=()
-plan=false
-if (( $# > 0 )); then
-  [[ $# == 2 && "$1" == --plan ]] || fail 'Usage: update.sh [--plan FILE]'
-  plan=true
-  while read -r branch package digest extra; do
-    [[ "$branch" =~ ^[0-9]+\.[0-9]+$ && -z "$extra" ]] || fail 'Invalid plan row.'
-    [[ -n "${spipPackages[$branch]:-}" && -z "${targetPackages[$branch]:-}" ]] \
-      || fail "Unknown or duplicate branch: $branch"
-    pattern="^${branch//./\\.}\\.(0|[1-9][0-9]*)$"
-    [[ "$package" =~ $pattern && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
-      || fail "Invalid target for SPIP $branch."
-    current="${spipPackages[$branch]}"
-    (( ${package##*.} >= ${current##*.} )) || fail "Refusing downgrade of SPIP $branch."
-    targetPackages[$branch]="$package"
-    targetDigests[$branch]="$digest"
-  done < "$2"
-  (( ${#targetPackages[@]} > 0 )) || fail 'Empty update plan.'
-fi
-
 tmpZip=''
 trap 'if [[ -n "$tmpZip" ]]; then rm -f "$tmpZip"; fi' EXIT
 
 for spipVersion in "${spipVersions[@]}"; do
-  if $plan && [[ -z "${targetPackages[$spipVersion]:-}" ]]; then
-    continue
-  fi
   mkdir -p "./${spipVersion}"
 
-  spipPackage="${targetPackages[$spipVersion]:-${spipPackages[$spipVersion]}}"
+  spipPackage="${spipPackages[$spipVersion]}"
   phpVersion="${phpVersions[$spipVersion]}"
   osVersion="${osVersions[$spipVersion]}"
   spipCliVersion="${spipCliVersions[$spipVersion]}"
 
   # Epingle l'image de base par empreinte : le tag est une reference mutable.
   baseRef="php:${phpVersion}-apache-${osVersion}"
-  if $plan; then
-    baseDigest="${targetDigests[$spipVersion]}"
-  else
-    echo "Resolving digest of ${baseRef}..."
-    manifest="$(docker buildx imagetools inspect "${baseRef}")" \
-      || fail "Unable to inspect ${baseRef}."
-    baseDigest="$(awk '$1 == "Digest:" && !seen++ { print $2 }' <<< "$manifest")"
-  fi
+  echo "Resolving digest of ${baseRef}..."
+  manifest="$(docker buildx imagetools inspect "${baseRef}")" \
+    || fail "Unable to inspect ${baseRef}."
+  baseDigest="$(awk '$1 == "Digest:" && !seen++ { print $2 }' <<< "$manifest")"
   [[ "${baseDigest}" =~ ^sha256:[0-9a-f]{64}$ ]] \
     || fail "Unable to resolve digest of ${baseRef}."
   baseImage="${baseRef}@${baseDigest}"
@@ -101,8 +74,5 @@ for spipVersion in "${spipVersions[@]}"; do
 
     # Keep the README supported-tags line in sync with the package version
     sed -i -E 's!'"${spipVersion//./\\.}"'\.[0-9]+!'"${spipPackage}"'!g' README.md
-    if [[ "$spipPackage" != "${spipPackages[$spipVersion]}" ]]; then
-      sed -i -E "/^declare -A spipPackages=/,/^\)/ s!^([[:space:]]*\[${spipVersion//./\\.}\]=').*(')\$!\\1${spipPackage}\\2!" versions.conf
-    fi
   )
 done
