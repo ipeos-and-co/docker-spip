@@ -1,33 +1,61 @@
 #!/bin/bash
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/versions.conf"
+cd "$(dirname "${BASH_SOURCE[0]}")"
+source ./versions.conf
+
+fail() {
+  echo >&2 "ERROR: $*"
+  exit 1
+}
+
+declare -A targetPackages=() targetDigests=()
+plan=false
+if (( $# > 0 )); then
+  [[ $# == 2 && "$1" == --plan ]] || fail 'Usage: update.sh [--plan FILE]'
+  plan=true
+  while read -r branch package digest extra; do
+    [[ "$branch" =~ ^[0-9]+\.[0-9]+$ && -z "$extra" ]] || fail 'Invalid plan row.'
+    [[ -n "${spipPackages[$branch]:-}" && -z "${targetPackages[$branch]:-}" ]] \
+      || fail "Unknown or duplicate branch: $branch"
+    pattern="^${branch//./\\.}\\.(0|[1-9][0-9]*)$"
+    [[ "$package" =~ $pattern && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+      || fail "Invalid target for SPIP $branch."
+    current="${spipPackages[$branch]}"
+    (( ${package##*.} >= ${current##*.} )) || fail "Refusing downgrade of SPIP $branch."
+    targetPackages[$branch]="$package"
+    targetDigests[$branch]="$digest"
+  done < "$2"
+  (( ${#targetPackages[@]} > 0 )) || fail 'Empty update plan.'
+fi
+
+tmpZip=''
+trap 'if [[ -n "$tmpZip" ]]; then rm -f "$tmpZip"; fi' EXIT
 
 for spipVersion in "${spipVersions[@]}"; do
+  if $plan && [[ -z "${targetPackages[$spipVersion]:-}" ]]; then
+    continue
+  fi
   mkdir -p "./${spipVersion}"
 
-  spipPackage="${spipPackages[$spipVersion]}"
+  spipPackage="${targetPackages[$spipVersion]:-${spipPackages[$spipVersion]}}"
   phpVersion="${phpVersions[$spipVersion]}"
   osVersion="${osVersions[$spipVersion]}"
   spipCliVersion="${spipCliVersions[$spipVersion]}"
 
   # Epingle l'image de base par empreinte : le tag est une reference mutable.
   baseRef="php:${phpVersion}-apache-${osVersion}"
-  echo "Resolving digest of ${baseRef}..."
-  # NB: --format est ignore par certaines versions de Docker, qui deversent le manifeste
-  # entier ; on lit la ligne Digest: et on valide la forme.
-  baseDigest="$(docker buildx imagetools inspect "${baseRef}" 2>/dev/null \
-    | awk '/^Digest:/ { print $2; exit }' || true)"
-  if [[ ! "${baseDigest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    baseDigest=""
-  fi
-  if [[ -z "${baseDigest}" ]]; then
-    echo >&2 "WARNING: could not resolve the digest of ${baseRef} (docker buildx unavailable?)."
-    echo >&2 "         The generated Dockerfile will use the mutable tag."
-    baseImage="${baseRef}"
+  if $plan; then
+    baseDigest="${targetDigests[$spipVersion]}"
   else
-    baseImage="${baseRef}@${baseDigest}"
+    echo "Resolving digest of ${baseRef}..."
+    manifest="$(docker buildx imagetools inspect "${baseRef}")" \
+      || fail "Unable to inspect ${baseRef}."
+    baseDigest="$(awk '$1 == "Digest:" && !seen++ { print $2 }' <<< "$manifest")"
   fi
+  [[ "${baseDigest}" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || fail "Unable to resolve digest of ${baseRef}."
+  baseImage="${baseRef}@${baseDigest}"
   echo "Base image: ${baseImage}"
 
   # Idem pour spip-cli : le Dockerfile verifie apres clonage qu'il obtient ce commit.
@@ -51,6 +79,7 @@ for spipVersion in "${spipVersions[@]}"; do
   curl -fsSL -o "${tmpZip}" "https://files.spip.net/spip/archives/spip-v${spipPackage}.zip"
   spipSha256="$(sha256sum "${tmpZip}" | cut -d ' ' -f 1)"
   rm -f "${tmpZip}"
+  tmpZip=''
 
   (
     set -x
@@ -72,5 +101,8 @@ for spipVersion in "${spipVersions[@]}"; do
 
     # Keep the README supported-tags line in sync with the package version
     sed -i -E 's!'"${spipVersion//./\\.}"'\.[0-9]+!'"${spipPackage}"'!g' README.md
+    if [[ "$spipPackage" != "${spipPackages[$spipVersion]}" ]]; then
+      sed -i -E "/^declare -A spipPackages=/,/^\)/ s!^([[:space:]]*\[${spipVersion//./\\.}\]=').*(')\$!\\1${spipPackage}\\2!" versions.conf
+    fi
   )
 done

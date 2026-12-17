@@ -1,10 +1,5 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
-
-if (( BASH_VERSINFO[0] < 4 )); then
-  echo >&2 'ERROR: Bash 4 or later is required.'
-  exit 1
-fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 source ./versions.conf
@@ -13,6 +8,14 @@ fail() {
   echo >&2 "ERROR: $*"
   exit 1
 }
+
+plan=false
+case "${1:-}" in
+  '') ;;
+  --plan) plan=true; exec 3>&1; exec 1>&2 ;;
+  *) fail 'Usage: detect_version.sh [--plan]' ;;
+esac
+(( $# <= 1 )) || fail 'Usage: detect_version.sh [--plan]'
 
 for tool in curl jq docker awk; do
   command -v "$tool" >/dev/null || fail "$tool is required."
@@ -24,6 +27,7 @@ releases=$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
   || fail 'Unable to retrieve SPIP releases.'
 
 update=0
+rows=()
 for branch in "${spipVersions[@]}"; do
   current="${spipPackages[$branch]}"
   ref="php:${phpVersions[$branch]}-apache-${osVersions[$branch]}"
@@ -55,11 +59,15 @@ for branch in "${spipVersions[@]}"; do
   printf 'PHP %s: %s -> %s\n' "$ref" "$current_digest" "$latest_digest"
   if [[ "$current" != "$latest" || "$current_digest" != "$latest_digest" ]]; then
     update=10
-    printf 'Update available for SPIP %s\n' "$branch"
+    printf 'Dependency update available for SPIP branch %s\n' "$branch"
+    rows+=("$branch $latest $latest_digest")
   fi
 done
 
 if (( update == 0 )); then
   echo 'No update available.'
+fi
+if $plan && (( update == 10 )); then
+  printf '%s\n' "${rows[@]}" >&3
 fi
 exit "$update"
