@@ -1,21 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-declare -A spipVersions=(
-  [0]='4.4'
-)
-declare -A phpVersions=(
-  [4.4]='8.4'
-)
-declare -A osVersions=(
-  [4.4]='trixie'
-)
-declare -A spipPackages=(
-	[4.4]='4.4.34'
-)
-declare -A spipCliVersions=(
-	[4.4]='2.0.1'
-)
+source "$(dirname "${BASH_SOURCE[0]}")/versions.conf"
 
 for spipVersion in "${spipVersions[@]}"; do
   mkdir -p "./${spipVersion}"
