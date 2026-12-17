@@ -1,0 +1,48 @@
+name: Update dependencies
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependency-updates-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Run tests
+        run: |
+          bash tests/detect_version.sh
+          bash tests/update.sh
+
+      - name: Update dependencies
+        run: bash detect_version.sh --apply
+
+      - name: Check generated changes
+        run: git diff --check
+
+      - name: Create or update pull request
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
+        with:
+          base: ${{ github.ref_name }}
+          branch: automation/update-dependencies/${{ github.ref_name }}
+          delete-branch: true
+          commit-message: 'chore: update SPIP and PHP dependencies'
+          title: 'Update SPIP and PHP dependencies'
+          body: |
+            Automated update of SPIP releases and/or PHP base image digests.
+
+            Review the generated changes before merging.

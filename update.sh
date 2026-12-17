@@ -1,21 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
-declare -A spipVersions=(
-  [0]='4.4'
-)
-declare -A phpVersions=(
-  [4.4]='8.4'
-)
-declare -A osVersions=(
-  [4.4]='trixie'
-)
-declare -A spipPackages=(
-	[4.4]='4.4.34'
-)
-declare -A spipCliVersions=(
-	[4.4]='2.0.1'
-)
+cd "$(dirname "${BASH_SOURCE[0]}")"
+source ./versions.conf
+
+fail() {
+  echo >&2 "ERROR: $*"
+  exit 1
+}
+
+tmpZip=''
+trap 'if [[ -n "$tmpZip" ]]; then rm -f "$tmpZip"; fi' EXIT
 
 for spipVersion in "${spipVersions[@]}"; do
   mkdir -p "./${spipVersion}"
@@ -28,20 +23,12 @@ for spipVersion in "${spipVersions[@]}"; do
   # Epingle l'image de base par empreinte : le tag est une reference mutable.
   baseRef="php:${phpVersion}-apache-${osVersion}"
   echo "Resolving digest of ${baseRef}..."
-  # NB: --format est ignore par certaines versions de Docker, qui deversent le manifeste
-  # entier ; on lit la ligne Digest: et on valide la forme.
-  baseDigest="$(docker buildx imagetools inspect "${baseRef}" 2>/dev/null \
-    | awk '/^Digest:/ { print $2; exit }' || true)"
-  if [[ ! "${baseDigest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    baseDigest=""
-  fi
-  if [[ -z "${baseDigest}" ]]; then
-    echo >&2 "WARNING: could not resolve the digest of ${baseRef} (docker buildx unavailable?)."
-    echo >&2 "         The generated Dockerfile will use the mutable tag."
-    baseImage="${baseRef}"
-  else
-    baseImage="${baseRef}@${baseDigest}"
-  fi
+  manifest="$(docker buildx imagetools inspect "${baseRef}")" \
+    || fail "Unable to inspect ${baseRef}."
+  baseDigest="$(awk '$1 == "Digest:" && !seen++ { print $2 }' <<< "$manifest")"
+  [[ "${baseDigest}" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || fail "Unable to resolve digest of ${baseRef}."
+  baseImage="${baseRef}@${baseDigest}"
   echo "Base image: ${baseImage}"
 
   # Idem pour spip-cli : le Dockerfile verifie apres clonage qu'il obtient ce commit.
@@ -65,6 +52,7 @@ for spipVersion in "${spipVersions[@]}"; do
   curl -fsSL -o "${tmpZip}" "https://files.spip.net/spip/archives/spip-v${spipPackage}.zip"
   spipSha256="$(sha256sum "${tmpZip}" | cut -d ' ' -f 1)"
   rm -f "${tmpZip}"
+  tmpZip=''
 
   (
     set -x
